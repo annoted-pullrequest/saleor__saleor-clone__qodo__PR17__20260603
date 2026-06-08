@@ -173,7 +173,7 @@ def create_service_sdl_resolver(schema):
         directives=schema._directives,
     )
     # Render schema to string
-    federated_schema_sdl = print_schema(schema_sans_subscriptions)
+    federated_schema_sdl = print_schema(schema_sans_subscriptions, sort_schema=True)
 
     del schema_sans_subscriptions
 

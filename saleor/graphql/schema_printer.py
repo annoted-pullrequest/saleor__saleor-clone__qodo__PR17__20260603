@@ -34,9 +34,12 @@ def is_specified_directive(directive: GraphQLDirective) -> bool:
     return directive.name in ("skip", "include", "deprecated")
 
 
-def print_schema(schema: GraphQLSchema) -> str:
+def print_schema(schema: GraphQLSchema, *, sort_schema: bool = False) -> str:
     return print_filtered_schema(
-        schema, lambda n: not is_specified_directive(n), is_defined_type
+        schema,
+        lambda n: not is_specified_directive(n),
+        is_defined_type,
+        sort_schema=sort_schema,
     )
 
 
@@ -44,8 +47,12 @@ def is_introspection_type(type_: GraphQLNamedType) -> bool:
     return type_.name.startswith("__")
 
 
-def print_introspection_schema(schema: GraphQLSchema) -> str:
-    return print_filtered_schema(schema, is_specified_directive, is_introspection_type)
+def print_introspection_schema(
+    schema: GraphQLSchema, *, sort_schema: bool = False
+) -> str:
+    return print_filtered_schema(
+        schema, is_specified_directive, is_introspection_type, sort_schema=sort_schema
+    )
 
 
 _builtin_scalars = frozenset(["String", "Boolean", "Int", "Float", "ID"])
@@ -63,17 +70,25 @@ def print_filtered_schema(
     schema: GraphQLSchema,
     directive_filter: Callable[[GraphQLDirective], bool],
     type_filter: Callable[[GraphQLNamedType], bool],
+    *,
+    sort_schema: bool = False,
 ) -> str:
-    directives = filter(directive_filter, schema.get_directives())
-    types = filter(
-        type_filter, cast(list[GraphQLNamedType], schema.get_type_map().values())
+    directives = list(filter(directive_filter, schema.get_directives()))
+    types = list(
+        filter(
+            type_filter, cast(list[GraphQLNamedType], schema.get_type_map().values())
+        )
     )
+
+    if sort_schema:
+        directives = sorted(directives, key=lambda directive: directive.name.lower())
+        types = sorted(types, key=lambda type_: type_.name.lower())
 
     return "\n\n".join(
         (
             *filter(None, (print_schema_definition(schema),)),
             *map(print_directive, directives),
-            *map(print_type, types),
+            *(print_type(type_, sort_schema=sort_schema) for type_ in types),
         )
     )
 
@@ -203,25 +218,25 @@ def print_field_directives(field, name, include_doc_category: bool = True) -> st
     return directive
 
 
-def print_type(type_: GraphQLNamedType) -> str:
+def print_type(type_: GraphQLNamedType, *, sort_schema: bool = False) -> str:
     if isinstance(type_, GraphQLScalarType):
         type_ = type_
         return print_scalar(type_)
     if isinstance(type_, GraphQLObjectType):
         type_ = type_
-        return print_object(type_)
+        return print_object(type_, sort_schema=sort_schema)
     if isinstance(type_, GraphQLInterfaceType):
         type_ = type_
-        return print_interface(type_)
+        return print_interface(type_, sort_schema=sort_schema)
     if isinstance(type_, GraphQLUnionType):
         type_ = type_
-        return print_union(type_)
+        return print_union(type_, sort_schema=sort_schema)
     if isinstance(type_, GraphQLEnumType):
         type_ = type_
-        return print_enum(type_)
+        return print_enum(type_, sort_schema=sort_schema)
     if isinstance(type_, GraphQLInputObjectType):
         type_ = type_
-        return print_input_object(type_)
+        return print_input_object(type_, sort_schema=sort_schema)
 
     # Not reachable. All possible types have been considered.
     raise TypeError(f"Unexpected type: {type_}.")
@@ -236,7 +251,7 @@ def print_implemented_interfaces(type_: GraphQLObjectType) -> str:
     return " implements " + " & ".join(i.name for i in interfaces) if interfaces else ""
 
 
-def print_object(type_: GrapheneObjectType) -> str:
+def print_object(type_: GrapheneObjectType, *, sort_schema: bool = False) -> str:
     include_doc_category_directives = type_.name in [
         "Mutation",
         "Query",
@@ -247,31 +262,41 @@ def print_object(type_: GrapheneObjectType) -> str:
         + f"type {type_.name}"
         + print_implemented_interfaces(type_)
         + print_object_directives(type_)
-        + print_fields(type_, include_doc_category_directives)
+        + print_fields(type_, include_doc_category_directives, sort_schema=sort_schema)
     )
 
 
-def print_interface(type_: GraphQLInterfaceType) -> str:
+def print_interface(
+    type_: GraphQLInterfaceType, *, sort_schema: bool = False
+) -> str:
     return (
         print_description(type_)
         + f"interface {type_.name}"
         + print_object_directives(type_)
-        + print_fields(type_)
+        + print_fields(type_, sort_schema=sort_schema)
     )
 
 
-def print_union(type_: GraphQLUnionType) -> str:
-    types = type_.types
+def print_union(type_: GraphQLUnionType, *, sort_schema: bool = False) -> str:
+    types = (
+        sorted(type_.types, key=lambda type_: type_.name.lower())
+        if sort_schema
+        else type_.types
+    )
     possible_types = " = " + " | ".join(t.name for t in types) if types else ""
     return print_description(type_) + f"union {type_.name}" + possible_types
 
 
-def print_enum(type_: GraphQLEnumType) -> str:
+def print_enum(type_: GraphQLEnumType, *, sort_schema: bool = False) -> str:
+    enum_values = list(type_.values)
+    if sort_schema:
+        enum_values = sorted(enum_values, key=lambda value: value.name.lower())
+
     values = [
         print_description(v, "  ", not i)
         + f"  {v.name}"
         + print_deprecated(v.deprecation_reason)
-        for i, v in enumerate(type_.values)
+        for i, v in enumerate(enum_values)
     ]
     return (
         print_description(type_)
@@ -281,10 +306,16 @@ def print_enum(type_: GraphQLEnumType) -> str:
     )
 
 
-def print_input_object(type_: GraphQLInputObjectType) -> str:
+def print_input_object(
+    type_: GraphQLInputObjectType, *, sort_schema: bool = False
+) -> str:
+    fields_items = list(type_.fields.items())
+    if sort_schema:
+        fields_items = sorted(fields_items, key=lambda item: item[0].lower())
+
     fields = [
         print_description(field, "  ", not i) + "  " + print_input_value(name, field)
-        for i, (name, field) in enumerate(type_.fields.items())
+        for i, (name, field) in enumerate(fields_items)
     ]
     return (
         print_description(type_)
@@ -297,15 +328,21 @@ def print_input_object(type_: GraphQLInputObjectType) -> str:
 def print_fields(
     type_: GraphQLObjectType | GraphQLInterfaceType,
     include_doc_category_directives: bool = True,
+    *,
+    sort_schema: bool = False,
 ) -> str:
+    fields_items = list(type_.fields.items())
+    if sort_schema:
+        fields_items = sorted(fields_items, key=lambda item: item[0].lower())
+
     fields = [
         print_description(field, "  ", not i)
         + f"  {name}"
-        + print_args(field.args, "  ")
+        + print_args(field.args, "  ", sort_schema=sort_schema)
         + f": {field.type}"
         + print_field_directives(field, name, include_doc_category_directives)
         + print_deprecated(field.deprecation_reason)
-        for i, (name, field) in enumerate(type_.fields.items())
+        for i, (name, field) in enumerate(fields_items)
     ]
     return print_block(fields)
 
@@ -314,15 +351,24 @@ def print_block(items: list[str]) -> str:
     return " {\n" + "\n".join(items) + "\n}" if items else ""
 
 
-def print_args(args: dict[str, GraphQLArgument], indentation: str = "") -> str:
+def print_args(
+    args: dict[str, GraphQLArgument],
+    indentation: str = "",
+    *,
+    sort_schema: bool = False,
+) -> str:
     if not args:
         return ""
+
+    args_items = list(args.items())
+    if sort_schema:
+        args_items = sorted(args_items, key=lambda item: str(item[1].type).lower())
 
     # If every arg does not have a description, print them on one line.
     if not any(arg.description for arg in args.values()):
         return (
             "("
-            + ", ".join(print_input_value(name, arg) for name, arg in args.items())
+            + ", ".join(print_input_value(name, arg) for name, arg in args_items)
             + ")"
         )
 
@@ -332,7 +378,7 @@ def print_args(args: dict[str, GraphQLArgument], indentation: str = "") -> str:
             print_description(arg, f"  {indentation}", not i)
             + f"  {indentation}"
             + print_input_value(name, arg)
-            for i, (name, arg) in enumerate(args.items())
+            for i, (name, arg) in enumerate(args_items)
         )
         + f"\n{indentation})"
     )

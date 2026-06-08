@@ -2,10 +2,20 @@ import re
 
 import pytest
 from django.test import override_settings
-from graphql import GraphQLError
+from graphql import (
+    GraphQLArgument,
+    GraphQLEnumType,
+    GraphQLEnumValue,
+    GraphQLError,
+    GraphQLField,
+    GraphQLObjectType,
+    GraphQLSchema,
+    GraphQLString,
+)
 from graphql.utils import schema_printer
 
 from ..api import backend, schema
+from ..schema_printer import print_schema as print_saleor_schema
 from ..utils import (
     ALLOWED_ERRORS,
     INTERNAL_ERROR_MESSAGE,
@@ -36,6 +46,83 @@ def test_multiple_interface_separator_in_schema(api_client):
 
 def test_graphql_core_contains_patched_function():
     assert hasattr(schema_printer, "_print_object")
+
+
+def test_print_schema_can_sort_types_and_fields():
+    # given
+    query_type = GraphQLObjectType(
+        "Query",
+        fields={
+            "zField": GraphQLField(GraphQLString),
+            "aField": GraphQLField(GraphQLString),
+        },
+    )
+    later_type = GraphQLObjectType(
+        "LaterType", fields={"name": GraphQLField(GraphQLString)}
+    )
+    earlier_type = GraphQLObjectType(
+        "EarlierType", fields={"name": GraphQLField(GraphQLString)}
+    )
+    schema_to_print = GraphQLSchema(
+        query=query_type,
+        types=[later_type, earlier_type],
+    )
+
+    # when
+    printed_schema = print_saleor_schema(schema_to_print, sort_schema=True)
+
+    # then
+    assert printed_schema.index("type EarlierType") < printed_schema.index(
+        "type LaterType"
+    )
+    assert printed_schema.index("  aField: String") < printed_schema.index(
+        "  zField: String"
+    )
+
+
+def test_print_schema_can_sort_enum_values():
+    # given
+    query_type = GraphQLObjectType(
+        "Query",
+        fields={"field": GraphQLField(GraphQLString)},
+    )
+    enum_type = GraphQLEnumType(
+        "SampleEnum",
+        {
+            "ZED": GraphQLEnumValue("zed"),
+            "ALPHA": GraphQLEnumValue("alpha"),
+        },
+    )
+    schema_to_print = GraphQLSchema(query=query_type, types=[enum_type])
+
+    # when
+    printed_schema = print_saleor_schema(schema_to_print, sort_schema=True)
+
+    # then
+    assert printed_schema.index("  ALPHA") < printed_schema.index("  ZED")
+
+
+def test_print_schema_preserves_default_argument_order():
+    # given
+    query_type = GraphQLObjectType(
+        "Query",
+        fields={
+            "field": GraphQLField(
+                GraphQLString,
+                args={
+                    "first": GraphQLArgument(GraphQLString),
+                    "last": GraphQLArgument(GraphQLString),
+                },
+            )
+        },
+    )
+    schema_to_print = GraphQLSchema(query=query_type)
+
+    # when
+    printed_schema = print_saleor_schema(schema_to_print)
+
+    # then
+    assert "field(first: String, last: String): String" in printed_schema
 
 
 @override_settings(DEBUG=False)
